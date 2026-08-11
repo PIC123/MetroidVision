@@ -140,12 +140,28 @@
   .pulse { animation: pulse 1.1s ease-in-out infinite; }
   @keyframes pulse { 50% { opacity: 0.35; } }
 
+  /* ── floating scan points (object detection) ── */
+  #glyphs { position: fixed; inset: 0; pointer-events: none; z-index: 6; }
+  .gpt {
+    position: absolute; left: -14px; top: -14px;
+    width: 28px; height: 28px;
+    will-change: transform;
+  }
+  .gpt .g {
+    display: block; width: 100%; height: 100%;
+    opacity: 0.7;
+    transition: transform 0.15s, opacity 0.15s;
+    animation: glyphPulse 1.6s ease-in-out infinite;
+  }
+  .gpt.primary .g { transform: scale(1.4); opacity: 1; animation-duration: 0.8s; }
+
   /* ── target reticle: red glyph + lock brackets ── */
   #reticle {
     position: fixed;
     top: 50%; left: 50%;
     width: 240px; height: 240px;
     transform: translate(-50%, -50%);
+    transition: left 0.18s, top 0.18s;
     pointer-events: none;
   }
   #glyph { animation: glyphPulse 1.6s ease-in-out infinite; }
@@ -368,6 +384,9 @@
 <div id="status"></div>
 <div id="hint">HOLD TO SCAN</div>
 
+<!-- floating scan points -->
+<div id="glyphs"></div>
+
 <!-- target reticle -->
 <svg id="reticle" viewBox="0 0 240 240">
   <!-- lock brackets -->
@@ -482,7 +501,7 @@ async function getPasscode(){
 function clearPasscode(){ localStorage.removeItem('visor:key'); }
 
 /* ═══ API link ═══ */
-async function analyse(b64){
+async function analyse(b64, hint){
   const res = await fetch('/api/scan', {
     method: 'POST',
     headers: {
@@ -491,7 +510,8 @@ async function analyse(b64){
     },
     body: JSON.stringify({
       image: b64,
-      known: entries.slice(-6).map(e => e.designation)
+      known: entries.slice(-6).map(e => e.designation),
+      hint: hint || undefined
     })
   });
   if (res.status === 401) { clearPasscode(); throw new Error('passcode rejected'); }
@@ -531,10 +551,20 @@ const sfxConfirm = () => { blip(1180, 0.09, 0, 0.05); blip(1560, 0.14, 0.09, 0.0
 const sfxFail    = () => { blip(160, 0.25, 0, 0.06); blip(120, 0.3, 0.18, 0.06); };
 
 /* ═══ frame capture + average hash + thumbnail ═══ */
-function captureFrame(){
-  const side = Math.min(video.videoWidth, video.videoHeight);
-  if (!side) throw new Error('no feed');
-  const sx = (video.videoWidth - side) / 2, sy = (video.videoHeight - side) / 2;
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+function captureFrame(bbox){
+  const vw = video.videoWidth, vh = video.videoHeight;
+  if (!vw) throw new Error('no feed');
+  let sx, sy, side;
+  if (bbox) {
+    // crop to the detected object, with breathing room
+    side = clamp(Math.max(bbox.width, bbox.height) * 1.35, 200, Math.min(vw, vh));
+    sx = clamp(bbox.originX + bbox.width / 2 - side / 2, 0, vw - side);
+    sy = clamp(bbox.originY + bbox.height / 2 - side / 2, 0, vh - side);
+  } else {
+    side = Math.min(vw, vh);
+    sx = (vw - side) / 2; sy = (vh - side) / 2;
+  }
   grab.width = grab.height = CAPTURE_PX;
   const g = grab.getContext('2d');
   g.drawImage(video, sx, sy, side, side, 0, 0, CAPTURE_PX, CAPTURE_PX);
@@ -671,12 +701,145 @@ $('meter').addEventListener('click', () => {
 });
 $('archiveClose').addEventListener('click', () => $('archive').classList.remove('open'));
 
+/* ═══ object detection — floating scan points ═══ */
+const MP_BASE = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
+const MP_MODEL = 'https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/float16/1/efficientdet_lite0.tflite';
+let detector = null, targets = [], lastDetect = 0, primaryTarget = null;
+const glyphLayer = $('glyphs');
+const glyphPool = [];
+const GLYPH_SVG = '<svg viewBox="0 0 28 28">' +
+  '<rect x="5" y="5" width="18" height="18" rx="3.5" fill="none" stroke="#FF3B3B" stroke-width="2.4"/>' +
+  '<line x1="14" y1="8" x2="14" y2="20" stroke="#FF3B3B" stroke-width="1.4" opacity="0.7"/>' +
+  '<line x1="8" y1="14" x2="20" y2="14" stroke="#FF3B3B" stroke-width="1.4" opacity="0.7"/>' +
+  '</svg>';
+
+async function detectorInit(){
+  try {
+    const mp = await import(MP_BASE + '/+esm');
+    const files = await mp.FilesetResolver.forVisionTasks(MP_BASE + '/wasm');
+    const opts = delegate => ({
+      baseOptions: { modelAssetPath: MP_MODEL, delegate },
+      runningMode: 'VIDEO',
+      scoreThreshold: 0.35,
+      maxResults: 4
+    });
+    try { detector = await mp.ObjectDetector.createFromOptions(files, opts('GPU')); }
+    catch(e){ detector = await mp.ObjectDetector.createFromOptions(files, opts('CPU')); }
+    if (!busy && !holding) {
+      setStatus('Scan points online.');
+      setTimeout(() => { if (!busy && !holding) setStatus(''); }, 2500);
+    }
+  } catch(e){
+    // no classifier — the visor still works in center-scan mode
+  }
+}
+
+function videoToScreen(x, y){
+  const vw = innerWidth, vh = innerHeight;
+  const s = Math.max(vw / video.videoWidth, vh / video.videoHeight);
+  return { x: x * s + (vw - video.videoWidth * s) / 2,
+           y: y * s + (vh - video.videoHeight * s) / 2 };
+}
+
+function updateTargets(dets){
+  const now = performance.now();
+  const fresh = dets.map(d => ({
+    cx: d.boundingBox.originX + d.boundingBox.width / 2,
+    cy: d.boundingBox.originY + d.boundingBox.height / 2,
+    bbox: d.boundingBox,
+    label: (d.categories[0] && d.categories[0].categoryName) || '',
+    seen: now
+  }));
+  // match new detections to existing targets so identity (and the lock) survives jitter
+  fresh.forEach(f => {
+    const m = targets.find(t => !t.matched && t.label === f.label &&
+      Math.hypot(t.cx - f.cx, t.cy - f.cy) < 160);
+    if (m) {
+      m.matched = true;
+      m.cx += (f.cx - m.cx) * 0.45;
+      m.cy += (f.cy - m.cy) * 0.45;
+      m.bbox = f.bbox;
+      m.seen = now;
+      f.drop = true;
+    }
+  });
+  targets = targets.filter(t => {
+    const keep = t.matched || now - t.seen < 700;
+    t.matched = false;
+    return keep;
+  });
+  targets.push(...fresh.filter(f => !f.drop));
+}
+
+function renderGlyphs(){
+  const show = video.videoWidth &&
+    !dataEl.classList.contains('open') &&
+    !$('archive').classList.contains('open');
+  glyphLayer.style.display = show ? '' : 'none';
+
+  // primary = the point nearest the window center (unless a lock is held)
+  if (!holding) {
+    let best = null, bestD = Math.min(innerWidth, innerHeight) * 0.55;
+    targets.forEach(t => {
+      const p = videoToScreen(t.cx, t.cy);
+      const d = Math.hypot(p.x - innerWidth / 2, p.y - innerHeight / 2);
+      if (d < bestD) { best = t; bestD = d; }
+    });
+    primaryTarget = best;
+  }
+
+  while (glyphPool.length < targets.length) {
+    const el = document.createElement('div');
+    el.className = 'gpt';
+    el.innerHTML = '<span class="g">' + GLYPH_SVG + '</span>';
+    glyphLayer.appendChild(el);
+    glyphPool.push(el);
+  }
+  glyphPool.forEach((el, i) => {
+    const t = targets[i];
+    if (!t) { el.style.display = 'none'; return; }
+    const p = videoToScreen(t.cx, t.cy);
+    el.style.display = '';
+    el.style.transform = `translate(${p.x}px, ${p.y}px)`;
+    el.classList.toggle('primary', t === primaryTarget);
+  });
+
+  // center glyph only stands in when no scan points are on screen
+  $('glyph').style.visibility = targets.length ? 'hidden' : 'visible';
+
+  // while locked on, the reticle rides the target
+  if (holding && lockedTarget) {
+    const p = videoToScreen(lockedTarget.cx, lockedTarget.cy);
+    reticle.style.left = p.x + 'px';
+    reticle.style.top = p.y + 'px';
+  }
+}
+
+// test/debug hook: lets an injected stand-in play the detector role
+window.visorDebug = { setDetector: d => { detector = d; } };
+
+function detectTick(now){
+  if (detector && video.videoWidth && !busy && now - lastDetect > 140) {
+    lastDetect = now;
+    try { updateTargets((detector.detectForVideo(video, now) || {}).detections || []); }
+    catch(e){}
+  }
+  renderGlyphs();
+  requestAnimationFrame(detectTick);
+}
+
+function resetReticle(){
+  reticle.style.left = '50%';
+  reticle.style.top = '50%';
+}
+
 /* ═══ the scan ═══ */
 async function doScan(){
   busy = true;
   $('spinner').classList.add('on');
+  const locked = lockedTarget;
   try {
-    const b64 = captureFrame();
+    const b64 = captureFrame(locked && locked.bbox);
     const hash = aHash();
 
     // tier 1: average-hash — catches an immediate re-scan of the same framing
@@ -689,7 +852,7 @@ async function doScan(){
     }
 
     setStatus('Analyzing…', { pulse: true });
-    const rec = await analyse(b64);
+    const rec = await analyse(b64, locked && locked.label);
 
     // tier 2: subject slug — catches the same object from a new angle
     const slugHit = entries.find(e => e.subject === rec.subject);
@@ -724,13 +887,14 @@ async function doScan(){
 }
 
 /* ═══ hold-to-scan ═══ */
-let holdStart = 0, holdRAF = 0, sweep = null, holding = false;
+let holdStart = 0, holdRAF = 0, sweep = null, holding = false, lockedTarget = null;
 const reticle = $('reticle');
 
 function holdBegin(ev){
   if (busy || holding) return;
   if (ev.target.closest('#data, #archive, #boot, button')) return;
   holding = true;
+  lockedTarget = primaryTarget;
   hideData();
   reticle.classList.add('holding');
   holdStart = performance.now();
@@ -746,7 +910,12 @@ function holdBegin(ev){
       drawArc(1);
       if (sweep) { sweep.stop(); sweep = null; }
       hintEl.textContent = 'HOLD TO SCAN';
-      doScan().finally(() => { drawArc(0); reticle.classList.remove('holding'); });
+      doScan().finally(() => {
+        drawArc(0);
+        reticle.classList.remove('holding');
+        lockedTarget = null;
+        resetReticle();
+      });
     } else {
       holdRAF = requestAnimationFrame(step);
     }
@@ -756,6 +925,8 @@ function holdBegin(ev){
 function holdEnd(){
   if (!holding) return;
   holding = false;
+  lockedTarget = null;
+  resetReticle();
   cancelAnimationFrame(holdRAF);
   drawArc(0);
   reticle.classList.remove('holding');
@@ -784,6 +955,8 @@ $('bootBtn').addEventListener('click', async () => {
     $('boot').style.display = 'none';
     setStatus('Survey visor engaged.');
     setTimeout(() => { if (!busy && !holding) setStatus(''); }, 2500);
+    detectorInit();
+    requestAnimationFrame(detectTick);
   } catch (e) {
     err.textContent = 'FEED ACCESS DENIED — ' +
       (location.protocol === 'https:' || location.hostname === 'localhost'

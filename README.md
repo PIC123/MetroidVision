@@ -52,6 +52,12 @@ for the access code (the `VISOR_PASSCODE` value).
 
 - **Hold-to-scan.** The 2.2 s dwell is the core mechanic. Releasing early aborts —
   no API call is made.
+- **Floating scan points.** An on-device object detector (MediaPipe EfficientDet-Lite,
+  loaded from CDN at runtime, WebGL/WASM) marks detected objects with red glyphs.
+  The point nearest the window center is the live target: holding to scan locks the
+  reticle onto it, crops the capture to that object, and passes the detector's coarse
+  class label to the server as an (unreliable) hint. If the model fails to load or
+  nothing is detected, the visor falls back to plain center-frame scanning.
 - **Two-tier dedupe.** An 8×8 average-hash of the captured frame catches an immediate
   re-scan; the model-returned `subject` slug catches the same object from a new angle.
   Either hit returns the *identical* stored entry ("Already logged"), so lore stays

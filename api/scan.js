@@ -15,6 +15,13 @@ RULES
 Return ONLY raw JSON, no markdown fences, no preamble:
 {"subject":"kebab-case-canonical-id","designation":"SHORT ALL CAPS NAME","category":"ARCHIVE|BIOFORM|MECHANISM|RELIC|ANOMALY","priority":"CRITICAL|STANDARD","threat":"NONE|LOW|MODERATE|SEVERE","entry":"..."}`;
 
+function buildContext(known, hint) {
+  const lines = ['ALREADY IN LOG: ' + (known.join(', ') || 'none')];
+  const tag = typeof hint === 'string' ? hint.replace(/[^\w\s-]/g, '').trim().slice(0, 40) : '';
+  if (tag) lines.push('COARSE PRE-CLASSIFIER TAG (unreliable, never mention a classifier): ' + tag);
+  return lines.join('\n');
+}
+
 export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).json({ error: 'POST only' });
 
@@ -23,7 +30,7 @@ export default async function handler(req, res) {
     return res.status(401).json({ error: 'bad passcode' });
   }
 
-  const { image, known = [] } = req.body || {};
+  const { image, known = [], hint } = req.body || {};
   if (!image || typeof image !== 'string') {
     return res.status(400).json({ error: 'no image' });
   }
@@ -48,7 +55,7 @@ export default async function handler(req, res) {
           role: 'user',
           content: [
             { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: image } },
-            { type: 'text', text: 'ALREADY IN LOG: ' + (known.join(', ') || 'none') }
+            { type: 'text', text: buildContext(known, hint) }
           ]
         }]
       })
