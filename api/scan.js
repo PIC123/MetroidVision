@@ -1,0 +1,87 @@
+const MODEL = process.env.VISOR_MODEL || 'claude-sonnet-5';
+
+const SYSTEM = `You are the analysis subsystem of a field survey suit's scan visor, cataloguing an unfamiliar world.
+
+Produce one archive entry for the object at the center of the optical feed.
+
+RULES
+- Never mention images, photos, pictures, cameras, or scanning. You are looking at a thing, not a picture of a thing.
+- Never hedge. No "appears to be", "likely", "possibly". The visor states findings.
+- Treat mundane objects as artifacts of uncertain origin. A mug is a vessel. A laptop is a sealed terminal. Find the strangeness in the ordinary.
+- Voice: clinical, dry, faintly ominous. Fragments of a lost history leak through the analysis. Never explain that history directly.
+- Invent proper nouns sparingly. Reuse ones already in the log where they fit.
+- Entry body: 55-100 words.
+
+Return ONLY raw JSON, no markdown fences, no preamble:
+{"subject":"kebab-case-canonical-id","designation":"SHORT ALL CAPS NAME","category":"ARCHIVE|BIOFORM|MECHANISM|RELIC|ANOMALY","priority":"CRITICAL|STANDARD","threat":"NONE|LOW|MODERATE|SEVERE","entry":"..."}`;
+
+export default async function handler(req, res) {
+  if (req.method !== 'POST') return res.status(405).json({ error: 'POST only' });
+
+  const pass = process.env.VISOR_PASSCODE;
+  if (pass && req.headers['x-visor-key'] !== pass) {
+    return res.status(401).json({ error: 'bad passcode' });
+  }
+
+  const { image, known = [] } = req.body || {};
+  if (!image || typeof image !== 'string') {
+    return res.status(400).json({ error: 'no image' });
+  }
+  // ~1.4x base64 overhead; 768px JPEG should land well under this
+  if (image.length > 3_000_000) {
+    return res.status(413).json({ error: 'frame too large' });
+  }
+
+  try {
+    const r = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-api-key': process.env.ANTHROPIC_API_KEY,
+        'anthropic-version': '2023-06-01'
+      },
+      body: JSON.stringify({
+        model: MODEL,
+        max_tokens: 600,
+        system: SYSTEM,
+        messages: [{
+          role: 'user',
+          content: [
+            { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: image } },
+            { type: 'text', text: 'ALREADY IN LOG: ' + (known.join(', ') || 'none') }
+          ]
+        }]
+      })
+    });
+
+    if (!r.ok) {
+      const detail = await r.text();
+      console.error('anthropic error', r.status, detail.slice(0, 500));
+      return res.status(502).json({ error: 'upstream ' + r.status });
+    }
+
+    const data = await r.json();
+    const txt = data.content.filter(b => b.type === 'text').map(b => b.text).join('\n');
+
+    let rec;
+    try {
+      rec = JSON.parse(txt.replace(/```json|```/g, '').trim());
+    } catch {
+      console.error('unparseable record', txt.slice(0, 300));
+      return res.status(502).json({ error: 'malformed record' });
+    }
+
+    // never trust the shape — the client renders these fields directly
+    return res.status(200).json({
+      subject:     String(rec.subject || 'unknown').slice(0, 64),
+      designation: String(rec.designation || 'UNCLASSIFIED').slice(0, 60),
+      category:    ['ARCHIVE','BIOFORM','MECHANISM','RELIC','ANOMALY'].includes(rec.category) ? rec.category : 'RELIC',
+      priority:    rec.priority === 'CRITICAL' ? 'CRITICAL' : 'STANDARD',
+      threat:      ['NONE','LOW','MODERATE','SEVERE'].includes(rec.threat) ? rec.threat : 'NONE',
+      entry:       String(rec.entry || '').slice(0, 1200)
+    });
+  } catch (err) {
+    console.error(err);
+    return res.status(500).json({ error: 'scan failed' });
+  }
+}

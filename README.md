@@ -1,0 +1,80 @@
+# Scan Visor
+
+A field-survey scan visor for your phone. Point the camera at anything, hold to scan,
+and the visor produces a clinical, faintly ominous archive entry about it — as if you
+were cataloguing artifacts of a lost civilization instead of the contents of your desk.
+
+No framework, no build step: one static HTML file plus one Vercel serverless function
+that proxies the Anthropic API so the key never touches the client.
+
+## Structure
+
+```
+├── public/
+│   └── index.html   # the entire client
+├── api/
+│   └── scan.js      # serverless proxy — holds the key AND the prompt
+├── vercel.json
+└── package.json     # marker only ("type": "module"); no dependencies
+```
+
+## Setup
+
+1. Install the Vercel CLI: `npm i -g vercel`
+2. Create `.env.local` (gitignored) for local dev:
+
+   ```
+   ANTHROPIC_API_KEY=sk-ant-...
+   VISOR_PASSCODE=any-string-you-like
+   ```
+
+3. Set the same variables in the Vercel dashboard
+   (Settings → Environment Variables) for the deployed site.
+
+| Name | Required | Notes |
+|---|---|---|
+| `ANTHROPIC_API_KEY` | yes | server-side only |
+| `VISOR_PASSCODE` | yes | speed-bump gate for the public URL; sent by the client as `x-visor-key` |
+| `VISOR_MODEL` | no | defaults to `claude-sonnet-5` |
+
+## Run
+
+```bash
+vercel dev    # localhost is a secure context — camera works
+vercel --prod
+```
+
+Open the deployed HTTPS URL on a phone, tap **ENGAGE VISOR**, grant camera access,
+then press and hold anywhere on the feed for 2.2 seconds to scan. First scan prompts
+for the access code (the `VISOR_PASSCODE` value).
+
+## How it works
+
+- **Hold-to-scan.** The 2.2 s dwell is the core mechanic. Releasing early aborts —
+  no API call is made.
+- **Two-tier dedupe.** An 8×8 average-hash of the captured frame catches an immediate
+  re-scan; the model-returned `subject` slug catches the same object from a new angle.
+  Either hit returns the *identical* stored entry ("Already logged"), so lore stays
+  stable per object.
+- **Recurring lore.** The last six designations are fed back with each scan so proper
+  nouns recur and the world coheres.
+- **Palette discipline.** Cyan is instrumentation, amber is targets and data, red is
+  critical priority only.
+- **Archive.** Entries persist in `localStorage` (capped at 200). Tap ARCHIVE in the
+  top-right to browse.
+
+## Notes
+
+- The passcode is not real auth — it's a speed bump so a stray link doesn't spend
+  API credits. For a genuinely public deployment, add real rate limiting
+  (e.g. Upstash Redis + `@upstash/ratelimit` keyed by IP) and Vercel deployment
+  protection.
+- If `maxDuration: 30` in `vercel.json` errors on deploy, your plan caps lower —
+  drop it to the plan limit.
+
+## Roadmap
+
+- Anchor entries to *where* they were found, not just what they are.
+- WebXR passthrough build for headsets (Quest browser first).
+- Widen the fed-back context (categories, not just designations) if entries drift
+  samey after ~15 scans.
