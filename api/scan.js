@@ -30,7 +30,11 @@ export default async function handler(req, res) {
     return res.status(401).json({ error: 'bad passcode' });
   }
 
-  const { image, known = [], hint } = req.body || {};
+  const { image, known = [], hint, verify } = req.body || {};
+
+  // passcode-only check for the boot gate — no upstream call, effectively free
+  if (verify === true) return res.status(200).json({ ok: true });
+
   if (!image || typeof image !== 'string') {
     return res.status(400).json({ error: 'no image' });
   }

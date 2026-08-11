@@ -34,7 +34,7 @@ that proxies the Anthropic API so the key never touches the client.
 | Name | Required | Notes |
 |---|---|---|
 | `ANTHROPIC_API_KEY` | yes | server-side only |
-| `VISOR_PASSCODE` | yes | speed-bump gate for the public URL; sent by the client as `x-visor-key` |
+| `VISOR_PASSCODE` | yes | access gate for the public URL; entered on the boot screen, verified server-side before the visor engages |
 | `VISOR_MODEL` | no | defaults to `claude-sonnet-5` |
 
 ## Run
@@ -44,9 +44,11 @@ vercel dev    # localhost is a secure context — camera works
 vercel --prod
 ```
 
-Open the deployed HTTPS URL on a phone, tap **ENGAGE VISOR**, grant camera access,
-then press and hold anywhere on the feed for 2.2 seconds to scan. First scan prompts
-for the access code (the `VISOR_PASSCODE` value).
+Open the deployed HTTPS URL on a phone, enter the access code (the `VISOR_PASSCODE`
+value), tap **ENGAGE VISOR**, and grant camera access. Then press and hold anywhere
+on the feed for 2.2 seconds to scan. The code is checked server-side before the
+camera engages and is remembered on the device; a wrong code never reaches the
+scan endpoint or the camera.
 
 ## How it works
 

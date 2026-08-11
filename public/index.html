@@ -326,6 +326,19 @@
   }
   #boot h1 { font-size: 13px; letter-spacing: 0.4em; font-weight: normal; color: var(--chrome-hi); }
   #boot p  { font-size: 9px; letter-spacing: 0.25em; color: var(--chrome-dim); line-height: 2; }
+  #passInput {
+    background: rgba(127, 227, 224, 0.05);
+    border: 1px solid var(--chrome-dim);
+    color: var(--chrome-hi);
+    font-family: var(--mono);
+    font-size: 14px; letter-spacing: 0.3em;
+    text-align: center;
+    padding: 12px 16px;
+    width: min(260px, 80vw);
+    outline: none;
+  }
+  #passInput::placeholder { color: var(--chrome-dim); font-size: 10px; letter-spacing: 0.3em; }
+  #passInput:focus { border-color: var(--chrome); }
   #bootBtn {
     background: none;
     border: 1px solid var(--chrome);
@@ -444,6 +457,7 @@
 <section id="boot">
   <h1>FIELD SURVEY VISOR</h1>
   <p>OPTICAL SUBSYSTEM OFFLINE<br>AUTHORIZATION REQUIRED FOR FEED ACCESS</p>
+  <input id="passInput" type="password" placeholder="ACCESS CODE" autocomplete="off" autocapitalize="off" spellcheck="false">
   <button id="bootBtn">ENGAGE VISOR</button>
   <div id="bootErr"></div>
 </section>
@@ -492,13 +506,19 @@ async function saveLog(){
   }
 }
 
-/* ═══ passcode gate ═══ */
-async function getPasscode(){
-  let k = localStorage.getItem('visor:key');
-  if (!k) { k = window.prompt('Visor access code') || ''; localStorage.setItem('visor:key', k); }
-  return k;
-}
+/* ═══ passcode gate — verified at boot, before the feed engages ═══ */
+const passcode = () => localStorage.getItem('visor:key') || '';
 function clearPasscode(){ localStorage.removeItem('visor:key'); }
+async function verifyPasscode(code){
+  const res = await fetch('/api/scan', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-visor-key': code },
+    body: JSON.stringify({ verify: true })
+  });
+  if (res.status === 401) return false;
+  if (!res.ok) throw new Error('link failure ' + res.status);
+  return true;
+}
 
 /* ═══ API link ═══ */
 async function analyse(b64, hint){
@@ -506,7 +526,7 @@ async function analyse(b64, hint){
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      'x-visor-key': await getPasscode()
+      'x-visor-key': passcode()
     },
     body: JSON.stringify({
       image: b64,
@@ -875,7 +895,15 @@ async function doScan(){
   } catch (err) {
     sfxFail();
     const msg = String(err.message || err);
-    if (msg.includes('passcode'))       setStatus('Access code rejected.');
+    if (msg.includes('passcode')) {
+      // server-side code changed underneath us — back to the gate
+      setStatus('Access code rejected.');
+      $('passInput').value = '';
+      const be = $('bootErr');
+      be.textContent = 'ACCESS CODE REJECTED — RE-AUTHENTICATE';
+      be.style.display = 'block';
+      $('boot').style.display = 'flex';
+    }
     else if (msg.includes('rate'))      setStatus('Scan rate exceeded.');
     else if (msg.includes('no feed'))   setStatus('Optical feed lost.');
     else                                setStatus('Uplink failure.');
@@ -941,30 +969,55 @@ window.addEventListener('pointercancel', holdEnd);
 window.addEventListener('contextmenu', e => e.preventDefault());
 
 /* ═══ boot ═══ */
-$('bootBtn').addEventListener('click', async () => {
+let visorStarted = false;
+const bootBtn = $('bootBtn'), passInput = $('passInput');
+passInput.value = passcode();
+
+bootBtn.addEventListener('click', async () => {
   audioInit();
   const err = $('bootErr');
   err.style.display = 'none';
+  const fail = txt => { err.textContent = txt; err.style.display = 'block'; };
+
+  // 1. the gate: no valid access code, no visor
+  const code = passInput.value.trim();
+  bootBtn.disabled = true;
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } },
-      audio: false
-    });
-    video.srcObject = stream;
-    await video.play().catch(() => {});
+    if (!await verifyPasscode(code)) {
+      clearPasscode();
+      return fail('ACCESS CODE REJECTED');
+    }
+  } catch (e) {
+    return fail('UPLINK FAILURE — RETRY');
+  } finally {
+    bootBtn.disabled = false;
+  }
+  localStorage.setItem('visor:key', code);
+
+  // 2. optical feed
+  try {
+    if (!visorStarted) {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } },
+        audio: false
+      });
+      video.srcObject = stream;
+      await video.play().catch(() => {});
+      visorStarted = true;
+      detectorInit();
+      requestAnimationFrame(detectTick);
+    }
     $('boot').style.display = 'none';
     setStatus('Survey visor engaged.');
     setTimeout(() => { if (!busy && !holding) setStatus(''); }, 2500);
-    detectorInit();
-    requestAnimationFrame(detectTick);
   } catch (e) {
-    err.textContent = 'FEED ACCESS DENIED — ' +
+    fail('FEED ACCESS DENIED — ' +
       (location.protocol === 'https:' || location.hostname === 'localhost'
         ? 'GRANT CAMERA PERMISSION AND RE-ENGAGE'
-        : 'SECURE ORIGIN (HTTPS) REQUIRED');
-    err.style.display = 'block';
+        : 'SECURE ORIGIN (HTTPS) REQUIRED'));
   }
 });
+passInput.addEventListener('keydown', e => { if (e.key === 'Enter') bootBtn.click(); });
 
 loadLog();
 </script>
