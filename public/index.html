@@ -11,16 +11,20 @@
   /* ── palette discipline ─────────────────────────────────────────
      cyan  #7FE3E0 : instrumentation / chrome ONLY
      amber #FF8A2B : targets and data ONLY
-     red   #FF3B3B : critical priority ONLY
+     red   #FF3B3B : critical priority + unscanned target glyph
      ──────────────────────────────────────────────────────────── */
   :root {
     --chrome: #7FE3E0;
+    --chrome-hi: #D8F6F4;
     --chrome-dim: rgba(127, 227, 224, 0.35);
     --chrome-faint: rgba(127, 227, 224, 0.12);
     --data: #FF8A2B;
     --data-dim: rgba(255, 138, 43, 0.35);
     --critical: #FF3B3B;
+    --critical-dim: rgba(255, 59, 59, 0.4);
     --ink: #02090a;
+    --hull: rgba(9, 17, 19, 0.92);
+    --win: min(82vmin, 560px);      /* scan window diameter */
     --mono: 'SF Mono', 'Cascadia Mono', 'Roboto Mono', Menlo, Consolas, monospace;
   }
   * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -40,16 +44,20 @@
     position: fixed; inset: 0;
     width: 100%; height: 100%;
     object-fit: cover;
-    filter: saturate(0.55) contrast(1.08) brightness(0.92);
+    filter: saturate(0.6) contrast(1.06) brightness(0.95);
   }
   #grab { display: none; }
 
-  /* subtle visor treatment over the feed */
-  .visor-tint {
+  /* ── scan window: everything OUTSIDE the circle is blurred + dimmed ── */
+  #blurMask {
     position: fixed; inset: 0; pointer-events: none;
-    background:
-      radial-gradient(ellipse at center, transparent 55%, rgba(2, 9, 10, 0.55) 100%),
-      linear-gradient(rgba(127, 227, 224, 0.03), rgba(127, 227, 224, 0.03));
+    -webkit-backdrop-filter: blur(7px) brightness(0.45) saturate(0.7);
+    backdrop-filter: blur(7px) brightness(0.45) saturate(0.7);
+    background: rgba(2, 9, 10, 0.25); /* fallback dim if backdrop-filter unsupported */
+    -webkit-mask: radial-gradient(circle calc(var(--win) / 2) at 50% 50%,
+                  transparent calc(var(--win) / 2 - 1px), black calc(var(--win) / 2));
+    mask: radial-gradient(circle calc(var(--win) / 2) at 50% 50%,
+          transparent calc(var(--win) / 2 - 1px), black calc(var(--win) / 2));
   }
   .scanlines {
     position: fixed; inset: 0; pointer-events: none;
@@ -57,56 +65,82 @@
       0deg, transparent 0 2px, rgba(2, 9, 10, 0.10) 2px 4px);
   }
 
-  /* ── HUD chrome ── */
-  .hud { position: fixed; inset: 0; pointer-events: none; }
-  .hud-corner {
-    position: absolute; width: 34px; height: 34px;
-    border: 1.5px solid var(--chrome-dim);
+  /* ── scan window ring + corner chevrons ── */
+  #winRing {
+    position: fixed;
+    top: 50%; left: 50%;
+    width: var(--win); height: var(--win);
+    transform: translate(-50%, -50%);
+    pointer-events: none;
   }
-  .hud-corner.tl { top: max(10px, env(safe-area-inset-top)); left: 10px; border-right: 0; border-bottom: 0; }
-  .hud-corner.tr { top: max(10px, env(safe-area-inset-top)); right: 10px; border-left: 0; border-bottom: 0; }
-  .hud-corner.bl { bottom: max(10px, env(safe-area-inset-bottom)); left: 10px; border-right: 0; border-top: 0; }
-  .hud-corner.br { bottom: max(10px, env(safe-area-inset-bottom)); right: 10px; border-left: 0; border-top: 0; }
+  #winRing circle { transition: stroke 0.3s; }
+  #winRing .chev { stroke: var(--chrome-dim); }
 
-  .hud-top {
-    position: absolute;
-    top: max(16px, calc(env(safe-area-inset-top) + 6px));
-    left: 0; right: 0;
-    display: flex; justify-content: space-between; align-items: baseline;
-    padding: 0 54px;
-    font-size: 10px; letter-spacing: 0.22em;
-    text-shadow: 0 0 6px rgba(127, 227, 224, 0.5);
+  /* ── helmet chrome ── */
+  #helm {
+    position: fixed; inset: 0;
+    width: 100%; height: 100%;
+    pointer-events: none;
   }
-  #archiveBtn {
+
+  /* ── top meter (archive count) ── */
+  #meter {
+    position: fixed;
+    top: max(14px, calc(env(safe-area-inset-top) + 4px));
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex; align-items: center; gap: 10px;
+    background: none; border: none; cursor: pointer;
+    font-family: var(--mono);
+    color: var(--chrome-hi);
     pointer-events: auto;
-    background: none; border: none;
-    font: inherit; color: inherit;
-    letter-spacing: inherit; text-shadow: inherit;
-    padding: 6px; margin: -6px;
-    cursor: pointer;
+    z-index: 10;
+    padding: 6px 10px;
   }
-  #archiveBtn u { text-decoration-color: var(--chrome-dim); text-underline-offset: 3px; }
+  #meter #count {
+    font-size: 22px; letter-spacing: 0.1em;
+    text-shadow: 0 0 8px var(--chrome-dim);
+  }
+  #meter .meter-right { display: flex; flex-direction: column; gap: 3px; align-items: flex-start; }
+  #meter .bar {
+    width: 130px; height: 4px;
+    background: var(--chrome-faint);
+    overflow: hidden;
+  }
+  #meter .bar i {
+    display: block; height: 100%;
+    background: var(--chrome);
+    box-shadow: 0 0 6px var(--chrome-dim);
+    width: 0%;
+    transition: width 0.4s;
+  }
+  #meter .lbl { font-size: 8px; letter-spacing: 0.35em; color: var(--chrome-dim); }
 
-  .hud-status {
-    position: absolute;
-    bottom: max(48px, calc(env(safe-area-inset-bottom) + 40px));
+  /* ── status + hint ── */
+  #status {
+    position: fixed;
+    top: max(88px, calc(env(safe-area-inset-top) + 78px));
     left: 0; right: 0;
     text-align: center;
-    font-size: 11px; letter-spacing: 0.28em;
-    text-shadow: 0 0 6px rgba(127, 227, 224, 0.5);
+    font-size: 15px; letter-spacing: 0.14em;
+    color: var(--chrome-hi);
+    text-shadow: 0 0 10px var(--chrome-dim), 0 0 2px var(--chrome-dim);
+    pointer-events: none;
+    min-height: 1.4em;
   }
-  .hud-hint {
-    position: absolute;
-    bottom: max(28px, calc(env(safe-area-inset-bottom) + 20px));
+  #hint {
+    position: fixed;
+    bottom: max(26px, calc(env(safe-area-inset-bottom) + 18px));
     left: 0; right: 0;
     text-align: center;
     font-size: 9px; letter-spacing: 0.3em;
     color: var(--chrome-dim);
+    pointer-events: none;
   }
   .pulse { animation: pulse 1.1s ease-in-out infinite; }
   @keyframes pulse { 50% { opacity: 0.35; } }
 
-  /* ── reticle ── */
+  /* ── target reticle: red glyph + lock brackets ── */
   #reticle {
     position: fixed;
     top: 50%; left: 50%;
@@ -114,73 +148,114 @@
     transform: translate(-50%, -50%);
     pointer-events: none;
   }
-  #reticle .ring-idle { transition: opacity 0.3s; }
-  #reticle .tick { transform-origin: 120px 120px; }
+  #glyph { animation: glyphPulse 1.6s ease-in-out infinite; }
+  #reticle.holding #glyph { animation-duration: 0.45s; }
+  @keyframes glyphPulse { 50% { opacity: 0.45; } }
+  #brackets {
+    transform-origin: 120px 120px;
+    transition: transform 0.5s cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  #reticle.holding #brackets { transform: scale(0.72); }
+  #brackets path {
+    stroke: var(--chrome-hi);
+    filter: drop-shadow(0 0 3px var(--chrome-dim));
+  }
   #arc {
     fill: none;
     stroke: var(--data);
-    stroke-width: 3;
-    stroke-linecap: butt;
-    filter: drop-shadow(0 0 4px var(--data-dim));
+    stroke-width: 3.5;
+    filter: drop-shadow(0 0 5px var(--data-dim));
   }
-  .spin { animation: spin 14s linear infinite; transform-origin: 120px 120px; }
+  #spinner { visibility: hidden; transform-origin: 120px 120px; }
+  #spinner.on { visibility: visible; animation: spin 1.1s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
-  .spin-fast { animation: spin 1.2s linear infinite; transform-origin: 120px 120px; }
 
-  /* ── entry panel ── */
-  #panel {
-    position: fixed;
-    left: 0; right: 0; bottom: 0;
-    max-height: 62%;
-    background: linear-gradient(rgba(2, 9, 10, 0.88), rgba(2, 9, 10, 0.96));
-    border-top: 1px solid var(--chrome-dim);
-    padding: 14px 18px calc(18px + env(safe-area-inset-bottom));
-    transform: translateY(102%);
-    transition: transform 0.28s cubic-bezier(0.2, 0.8, 0.2, 1);
+  /* ── angular info box (shared) ── */
+  .infobox {
+    --cut: 16px;
+    position: relative;
+    background: linear-gradient(rgba(127, 227, 224, 0.5), rgba(127, 227, 224, 0.28));
+    clip-path: polygon(var(--cut) 0, calc(100% - var(--cut)) 0, 100% var(--cut),
+                       100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%,
+                       var(--cut) 100%, 0 calc(100% - var(--cut)), 0 var(--cut));
+    padding: 1px;
+  }
+  .infobox > .inner {
+    background: linear-gradient(rgba(4, 14, 16, 0.94), rgba(4, 14, 16, 0.88));
+    clip-path: polygon(var(--cut) 0, calc(100% - var(--cut)) 0, 100% var(--cut),
+                       100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%,
+                       var(--cut) 100%, 0 calc(100% - var(--cut)), 0 var(--cut));
+    padding: 16px 18px;
+  }
+
+  /* ── data screen (scan result) ── */
+  #data {
+    position: fixed; inset: 0;
+    z-index: 25;
+    display: none;
+    flex-direction: column;
+    align-items: center;
+    gap: 14px;
+    padding: max(20px, calc(env(safe-area-inset-top) + 12px)) 18px
+             max(20px, calc(env(safe-area-inset-bottom) + 12px));
+    background: rgba(2, 9, 10, 0.68);
+    -webkit-backdrop-filter: blur(9px) brightness(0.6);
+    backdrop-filter: blur(9px) brightness(0.6);
     overflow-y: auto;
     touch-action: pan-y;
-    z-index: 20;
   }
-  #panel.open { transform: translateY(0); }
-  #panel .rail {
-    display: flex; align-items: center; gap: 10px;
-    font-size: 9px; letter-spacing: 0.24em;
+  #data.open { display: flex; }
+  #dataTitle {
+    font-size: 16px; letter-spacing: 0.16em;
+    color: var(--chrome-hi);
+    text-shadow: 0 0 10px var(--chrome-dim);
+    margin-top: 4px;
+  }
+  #snapFrame {
+    width: min(72vw, 34vh, 340px);
+    aspect-ratio: 1;
+    border: 1px solid var(--chrome-dim);
+    box-shadow: 0 0 22px rgba(127, 227, 224, 0.15), inset 0 0 22px rgba(127, 227, 224, 0.1);
+    background: rgba(127, 227, 224, 0.06);
+    padding: 6px;
+    flex-shrink: 0;
+  }
+  #snap {
+    width: 100%; height: 100%;
+    object-fit: cover;
+    display: block;
+    /* teal holo treatment, like a captured specimen frame */
+    filter: grayscale(0.55) sepia(0.6) hue-rotate(130deg) saturate(1.9) brightness(1.02) contrast(1.05);
+    opacity: 0.92;
+  }
+  #snapFrame.empty { display: none; }
+  #dataBox { width: min(560px, 100%); }
+  .dline { font-size: 11px; letter-spacing: 0.08em; line-height: 1.6; margin-bottom: 6px; }
+  .dline .lbl { color: var(--chrome); }
+  .dline .val { color: var(--data); text-shadow: 0 0 6px var(--data-dim); }
+  .dline .val.critical { color: var(--critical); text-shadow: 0 0 6px var(--critical-dim); }
+  #designation { font-size: 15px; letter-spacing: 0.14em; }
+  #entryLine { font-size: 13px; line-height: 1.7; letter-spacing: 0.03em; margin-top: 8px; }
+  #entryLine .lbl { color: var(--chrome); }
+  #entryText { color: var(--data); white-space: pre-wrap; }
+  #entryText .caret { animation: pulse 0.7s step-end infinite; }
+  #dupeFlag {
+    display: none;
+    margin-top: 10px;
+    font-size: 10px; letter-spacing: 0.2em;
     color: var(--chrome-dim);
-    margin-bottom: 8px;
   }
-  #panel .rail::after { content: ''; flex: 1; height: 1px; background: var(--chrome-faint); }
-  #designation {
-    font-size: 19px; letter-spacing: 0.14em;
-    color: var(--data);
-    text-shadow: 0 0 8px var(--data-dim);
-    margin-bottom: 8px;
-  }
-  #designation.critical { color: var(--critical); text-shadow: 0 0 8px rgba(255, 59, 59, 0.4); }
-  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
-  .chip {
-    font-size: 9px; letter-spacing: 0.18em;
-    padding: 3px 8px;
+  #dupeFlag.on { display: block; }
+  #dataClose {
+    background: none;
     border: 1px solid var(--chrome-dim);
     color: var(--chrome);
-  }
-  .chip.data { border-color: var(--data-dim); color: var(--data); }
-  .chip.critical { border-color: var(--critical); color: var(--critical); }
-  #entryText {
-    font-size: 13px; line-height: 1.65;
-    color: var(--data);
-    letter-spacing: 0.02em;
-    min-height: 3.2em;
-    white-space: pre-wrap;
-  }
-  #entryText .caret { animation: pulse 0.7s step-end infinite; }
-  #panelClose {
-    position: absolute; top: 8px; right: 10px;
-    background: none; border: 1px solid var(--chrome-dim);
-    color: var(--chrome);
-    font: inherit; font-size: 10px; letter-spacing: 0.15em;
-    padding: 4px 9px;
+    font: inherit; font-size: 11px; letter-spacing: 0.25em;
+    padding: 10px 26px;
     cursor: pointer;
+    flex-shrink: 0;
   }
+  #dataClose:active { background: var(--chrome-faint); }
 
   /* ── archive drawer ── */
   #archive {
@@ -195,6 +270,7 @@
   #archive header {
     display: flex; justify-content: space-between; align-items: baseline;
     font-size: 11px; letter-spacing: 0.24em;
+    color: var(--chrome-hi);
     border-bottom: 1px solid var(--chrome-dim);
     padding-bottom: 10px; margin-bottom: 4px;
   }
@@ -205,14 +281,20 @@
   }
   #archiveList { overflow-y: auto; touch-action: pan-y; flex: 1; }
   .arc-row {
-    display: flex; justify-content: space-between; align-items: baseline; gap: 10px;
-    padding: 12px 4px;
+    display: flex; align-items: center; gap: 12px;
+    padding: 10px 4px;
     border-bottom: 1px solid var(--chrome-faint);
     cursor: pointer;
   }
+  .arc-row img {
+    width: 40px; height: 40px; object-fit: cover;
+    border: 1px solid var(--chrome-faint);
+    filter: grayscale(0.35) sepia(0.5) hue-rotate(140deg) saturate(1.5);
+  }
+  .arc-row .txt { flex: 1; display: flex; flex-direction: column; gap: 3px; }
   .arc-row .d { color: var(--data); font-size: 12px; letter-spacing: 0.12em; }
   .arc-row .d.critical { color: var(--critical); }
-  .arc-row .m { color: var(--chrome-dim); font-size: 9px; letter-spacing: 0.15em; white-space: nowrap; }
+  .arc-row .m { color: var(--chrome-dim); font-size: 9px; letter-spacing: 0.15em; }
   .arc-empty { padding: 30px 4px; font-size: 10px; letter-spacing: 0.2em; color: var(--chrome-dim); text-align: center; }
 
   /* ── boot screen ── */
@@ -226,7 +308,7 @@
     text-align: center;
     padding: 24px;
   }
-  #boot h1 { font-size: 13px; letter-spacing: 0.4em; font-weight: normal; }
+  #boot h1 { font-size: 13px; letter-spacing: 0.4em; font-weight: normal; color: var(--chrome-hi); }
   #boot p  { font-size: 9px; letter-spacing: 0.25em; color: var(--chrome-dim); line-height: 2; }
   #bootBtn {
     background: none;
@@ -235,7 +317,7 @@
     font: inherit; font-size: 11px; letter-spacing: 0.3em;
     padding: 14px 30px;
     cursor: pointer;
-    text-shadow: 0 0 6px rgba(127, 227, 224, 0.5);
+    text-shadow: 0 0 6px var(--chrome-dim);
   }
   #bootBtn:active { background: var(--chrome-faint); }
   #bootErr { color: var(--critical); font-size: 10px; letter-spacing: 0.15em; max-width: 300px; line-height: 1.8; display: none; }
@@ -245,43 +327,92 @@
 
 <video id="feed" autoplay playsinline muted></video>
 <canvas id="grab"></canvas>
-<div class="visor-tint"></div>
+<div id="blurMask"></div>
 <div class="scanlines"></div>
 
-<div class="hud">
-  <div class="hud-corner tl"></div><div class="hud-corner tr"></div>
-  <div class="hud-corner bl"></div><div class="hud-corner br"></div>
-  <div class="hud-top">
-    <span>SURVEY VISOR</span>
-    <button id="archiveBtn"><u>ARCHIVE</u>&nbsp;<span id="count">000</span></button>
-  </div>
-  <div class="hud-status" id="status">STANDBY</div>
-  <div class="hud-hint" id="hint">HOLD ANYWHERE TO SCAN</div>
-</div>
-
-<svg id="reticle" viewBox="0 0 240 240">
-  <g class="ring-idle" id="ringIdle">
-    <circle cx="120" cy="120" r="70" fill="none" stroke="var(--chrome-dim)" stroke-width="1" stroke-dasharray="6 10"/>
-    <g class="spin" id="spinner">
-      <circle cx="120" cy="120" r="86" fill="none" stroke="var(--chrome-faint)" stroke-width="1" stroke-dasharray="30 110"/>
-    </g>
-    <line class="tick" x1="120" y1="42" x2="120" y2="52" stroke="var(--chrome-dim)" stroke-width="1.5"/>
-    <line class="tick" x1="120" y1="188" x2="120" y2="198" stroke="var(--chrome-dim)" stroke-width="1.5"/>
-    <line class="tick" x1="42" y1="120" x2="52" y2="120" stroke="var(--chrome-dim)" stroke-width="1.5"/>
-    <line class="tick" x1="188" y1="120" x2="198" y2="120" stroke="var(--chrome-dim)" stroke-width="1.5"/>
-    <circle cx="120" cy="120" r="2" fill="var(--chrome-dim)"/>
+<!-- scan window ring + chevrons -->
+<svg id="winRing" viewBox="0 0 100 100">
+  <circle cx="50" cy="50" r="49.3" fill="none" stroke="rgba(127,227,224,0.30)" stroke-width="0.35"/>
+  <circle cx="50" cy="50" r="47.8" fill="none" stroke="rgba(127,227,224,0.12)" stroke-width="0.25" stroke-dasharray="0.6 2.4"/>
+  <!-- corner chevrons, tucked at the circle's diagonals -->
+  <g class="chev" fill="none" stroke-width="0.7" stroke="rgba(127,227,224,0.35)">
+    <path d="M 12 19 L 17 13.5 L 23 13.5"/>
+    <path d="M 88 19 L 83 13.5 L 77 13.5"/>
+    <path d="M 12 81 L 17 86.5 L 23 86.5"/>
+    <path d="M 88 81 L 83 86.5 L 77 86.5"/>
   </g>
+</svg>
+
+<!-- helmet chrome -->
+<svg id="helm" viewBox="0 0 100 100" preserveAspectRatio="none">
+  <!-- top arch -->
+  <path d="M0,0 H100 V4.4 Q76,9.4 50,9.4 Q24,9.4 0,4.4 Z" fill="rgba(9,17,19,0.92)"/>
+  <path d="M0,4.4 Q24,9.4 50,9.4 Q76,9.4 100,4.4 L100,5.3 Q76,10.4 50,10.4 Q24,10.4 0,5.3 Z" fill="rgba(127,227,224,0.10)"/>
+  <!-- bottom cheek panels -->
+  <path d="M0,100 V86 Q9,83 18,86.5 Q27,90 31,100 Z" fill="rgba(9,17,19,0.92)"/>
+  <path d="M100,100 V86 Q91,83 82,86.5 Q73,90 69,100 Z" fill="rgba(9,17,19,0.92)"/>
+  <path d="M0,86 Q9,83 18,86.5 Q27,90 31,100 L29.4,100 Q25.6,90.9 17.5,87.6 Q9,84.2 0,87.1 Z" fill="rgba(127,227,224,0.10)"/>
+  <path d="M100,86 Q91,83 82,86.5 Q73,90 69,100 L70.6,100 Q74.4,90.9 82.5,87.6 Q91,84.2 100,87.1 Z" fill="rgba(127,227,224,0.10)"/>
+  <!-- cheek lights -->
+  <rect x="8" y="90.5" width="6" height="1.6" fill="#7FE3E0" opacity="0.8" transform="rotate(9 11 91)"/>
+  <rect x="86" y="90.5" width="6" height="1.6" fill="#7FE3E0" opacity="0.8" transform="rotate(-9 89 91)"/>
+</svg>
+
+<button id="meter">
+  <span id="count">000</span>
+  <span class="meter-right">
+    <span class="bar"><i id="countFill"></i></span>
+    <span class="lbl">ARCHIVE</span>
+  </span>
+</button>
+<div id="status"></div>
+<div id="hint">HOLD TO SCAN</div>
+
+<!-- target reticle -->
+<svg id="reticle" viewBox="0 0 240 240">
+  <!-- lock brackets -->
+  <g id="brackets" fill="none" stroke-width="3">
+    <path d="M 74 92 L 74 74 L 92 74"/>
+    <path d="M 148 74 L 166 74 L 166 92"/>
+    <path d="M 166 148 L 166 166 L 148 166"/>
+    <path d="M 92 166 L 74 166 L 74 148"/>
+  </g>
+  <!-- red target glyph -->
+  <g id="glyph">
+    <rect x="103" y="103" width="34" height="34" rx="5" fill="none"
+          stroke="var(--critical)" stroke-width="3"
+          filter="drop-shadow(0 0 5px var(--critical-dim))"/>
+    <line x1="120" y1="107" x2="120" y2="133" stroke="var(--critical)" stroke-width="2" opacity="0.7"/>
+    <line x1="107" y1="120" x2="133" y2="120" stroke="var(--critical)" stroke-width="2" opacity="0.7"/>
+    <path d="M 138 100 A 26 26 0 0 1 144 124" fill="none" stroke="var(--critical)" stroke-width="2" opacity="0.55"/>
+    <path d="M 102 140 A 26 26 0 0 1 96 116" fill="none" stroke="var(--critical)" stroke-width="2" opacity="0.55"/>
+  </g>
+  <!-- analysis spinner -->
+  <g id="spinner">
+    <circle cx="120" cy="120" r="94" fill="none" stroke="var(--chrome-dim)" stroke-width="1.5" stroke-dasharray="40 108"/>
+  </g>
+  <!-- amber acquisition arc -->
   <path id="arc" d=""/>
 </svg>
 
-<section id="panel">
-  <button id="panelClose">DISMISS</button>
-  <div class="rail"><span id="panelMeta">RECORD</span></div>
-  <div id="designation"></div>
-  <div class="chips" id="chips"></div>
-  <div id="entryText"></div>
+<!-- scan result data screen -->
+<section id="data">
+  <div id="dataTitle">Scan complete.</div>
+  <div id="snapFrame"><img id="snap" alt=""></div>
+  <div class="infobox" id="dataBox">
+    <div class="inner">
+      <div class="dline"><span class="lbl">Subject &gt;&gt; </span><span class="val" id="designation"></span></div>
+      <div class="dline"><span class="lbl">Class: </span><span class="val" id="dCat"></span>
+        <span class="lbl"> &nbsp;Threat: </span><span class="val" id="dThreat"></span>
+        <span class="lbl"> &nbsp;Priority: </span><span class="val" id="dPriority"></span></div>
+      <div id="entryLine"><span class="lbl">Info &gt;&gt; </span><span id="entryText"></span></div>
+      <div id="dupeFlag">RECORD ALREADY ON FILE — ARCHIVE UNCHANGED</div>
+    </div>
+  </div>
+  <button id="dataClose">RESUME SURVEY</button>
 </section>
 
+<!-- archive -->
 <section id="archive">
   <header>
     <span>FIELD ARCHIVE</span>
@@ -290,6 +421,7 @@
   <div id="archiveList"></div>
 </section>
 
+<!-- boot -->
 <section id="boot">
   <h1>FIELD SURVEY VISOR</h1>
   <p>OPTICAL SUBSYSTEM OFFLINE<br>AUTHORIZATION REQUIRED FOR FEED ACCESS</p>
@@ -305,6 +437,7 @@ const HOLD_MS = 2200;          // the dwell IS the mechanic — do not shorten
 const KEY = 'visor:log';
 const HASH_TOLERANCE = 6;      // hamming distance for the immediate re-scan tier
 const CAPTURE_PX = 768;
+const THUMB_PX = 160;
 
 const $ = id => document.getElementById(id);
 const video = $('feed'), grab = $('grab');
@@ -330,7 +463,14 @@ async function loadLog(){
   renderCount();
 }
 async function saveLog(){
-  try { await store.set(KEY, JSON.stringify(entries.slice(-200))); } catch(e){}
+  try { await store.set(KEY, JSON.stringify(entries.slice(-200))); }
+  catch(e){
+    // quota pressure: drop thumbnails from the oldest half and retry once
+    try {
+      entries.slice(0, Math.floor(entries.length / 2)).forEach(x => delete x.thumb);
+      await store.set(KEY, JSON.stringify(entries.slice(-200)));
+    } catch(e2){}
+  }
 }
 
 /* ═══ passcode gate ═══ */
@@ -390,7 +530,7 @@ function blip(freq, dur, when, vol){
 const sfxConfirm = () => { blip(1180, 0.09, 0, 0.05); blip(1560, 0.14, 0.09, 0.05); };
 const sfxFail    = () => { blip(160, 0.25, 0, 0.06); blip(120, 0.3, 0.18, 0.06); };
 
-/* ═══ frame capture + average hash ═══ */
+/* ═══ frame capture + average hash + thumbnail ═══ */
 function captureFrame(){
   const side = Math.min(video.videoWidth, video.videoHeight);
   if (!side) throw new Error('no feed');
@@ -399,6 +539,12 @@ function captureFrame(){
   const g = grab.getContext('2d');
   g.drawImage(video, sx, sy, side, side, 0, 0, CAPTURE_PX, CAPTURE_PX);
   return grab.toDataURL('image/jpeg', 0.8).split(',')[1];
+}
+function makeThumb(){
+  const c = document.createElement('canvas');
+  c.width = c.height = THUMB_PX;
+  c.getContext('2d').drawImage(grab, 0, 0, THUMB_PX, THUMB_PX);
+  return c.toDataURL('image/jpeg', 0.55);
 }
 function aHash(){
   const c = document.createElement('canvas');
@@ -431,15 +577,15 @@ function setStatus(txt, opts){
 const arcPath = $('arc');
 function drawArc(frac){
   if (frac <= 0) { arcPath.setAttribute('d', ''); return; }
-  const r = 78, cx = 120, cy = 120;
+  const r = 82, cx = 120, cy = 120;
   const a = Math.min(frac, 0.9999) * Math.PI * 2 - Math.PI / 2;
   const x = cx + r * Math.cos(a), y = cy + r * Math.sin(a);
   const large = frac > 0.5 ? 1 : 0;
   arcPath.setAttribute('d', `M ${cx} ${cy - r} A ${r} ${r} 0 ${large} 1 ${x} ${y}`);
 }
 
-/* ═══ entry panel ═══ */
-const panel = $('panel');
+/* ═══ data screen ═══ */
+const dataEl = $('data');
 let typerTimer = null;
 function typeOut(el, text){
   clearInterval(typerTimer);
@@ -456,37 +602,35 @@ function typeOut(el, text){
     }
   }, 14);
 }
-function chip(label, cls){
-  const s = document.createElement('span');
-  s.className = 'chip' + (cls ? ' ' + cls : '');
-  s.textContent = label;
-  return s;
-}
 function showEntry(e, alreadyLogged, instant){
   const critical = e.priority === 'CRITICAL';
-  $('panelMeta').textContent = 'RECORD ' + String(entries.indexOf(e) + 1).padStart(3, '0') + ' // ' + e.subject.toUpperCase();
+  $('dataTitle').textContent = alreadyLogged ? 'Record retrieved.' : 'Scan complete.';
   const des = $('designation');
   des.textContent = e.designation;
   des.classList.toggle('critical', critical);
-  const chips = $('chips');
-  chips.innerHTML = '';
-  chips.append(chip(e.category));
-  chips.append(chip('THREAT ' + e.threat, e.threat === 'NONE' ? '' : 'data'));
-  if (critical) chips.append(chip('PRIORITY CRITICAL', 'critical'));
-  if (alreadyLogged) chips.append(chip('ALREADY LOGGED'));
+  $('dCat').textContent = e.category;
+  $('dThreat').textContent = e.threat;
+  const pr = $('dPriority');
+  pr.textContent = e.priority;
+  pr.classList.toggle('critical', critical);
+  const snap = $('snap'), frame = $('snapFrame');
+  if (e.thumb) { snap.src = e.thumb; frame.classList.remove('empty'); }
+  else frame.classList.add('empty');
+  $('dupeFlag').classList.toggle('on', !!alreadyLogged);
   if (instant) { clearInterval(typerTimer); $('entryText').textContent = e.entry; }
   else typeOut($('entryText'), e.entry);
-  panel.classList.add('open');
+  dataEl.classList.add('open');
 }
-function hidePanel(){
-  panel.classList.remove('open');
+function hideData(){
+  dataEl.classList.remove('open');
   clearInterval(typerTimer);
 }
-$('panelClose').addEventListener('click', hidePanel);
+$('dataClose').addEventListener('click', hideData);
 
 /* ═══ archive drawer ═══ */
 function renderCount(){
   $('count').textContent = String(entries.length).padStart(3, '0');
+  $('countFill').style.width = Math.min(100, entries.length / 200 * 100) + '%';
 }
 function renderArchive(){
   const list = $('archiveList');
@@ -498,13 +642,21 @@ function renderArchive(){
   [...entries].reverse().forEach(e => {
     const row = document.createElement('div');
     row.className = 'arc-row';
+    if (e.thumb) {
+      const img = document.createElement('img');
+      img.src = e.thumb;
+      row.appendChild(img);
+    }
+    const txt = document.createElement('div');
+    txt.className = 'txt';
     const d = document.createElement('span');
     d.className = 'd' + (e.priority === 'CRITICAL' ? ' critical' : '');
     d.textContent = e.designation;
     const m = document.createElement('span');
     m.className = 'm';
-    m.textContent = e.category;
-    row.append(d, m);
+    m.textContent = e.category + ' // THREAT ' + e.threat;
+    txt.append(d, m);
+    row.appendChild(txt);
     row.addEventListener('click', () => {
       $('archive').classList.remove('open');
       showEntry(e, false, true);
@@ -512,8 +664,8 @@ function renderArchive(){
     list.appendChild(row);
   });
 }
-$('archiveBtn').addEventListener('click', () => {
-  hidePanel();
+$('meter').addEventListener('click', () => {
+  hideData();
   renderArchive();
   $('archive').classList.add('open');
 });
@@ -522,7 +674,7 @@ $('archiveClose').addEventListener('click', () => $('archive').classList.remove(
 /* ═══ the scan ═══ */
 async function doScan(){
   busy = true;
-  $('spinner').classList.replace('spin', 'spin-fast');
+  $('spinner').classList.add('on');
   try {
     const b64 = captureFrame();
     const hash = aHash();
@@ -531,12 +683,12 @@ async function doScan(){
     const hashHit = entries.find(e => hamming(e.hash, hash) <= HASH_TOLERANCE);
     if (hashHit) {
       sfxConfirm();
-      setStatus('RECORD RETRIEVED');
+      setStatus('Record already on file.');
       showEntry(hashHit, true);
       return;
     }
 
-    setStatus('ANALYZING', { pulse: true });
+    setStatus('Analyzing…', { pulse: true });
     const rec = await analyse(b64);
 
     // tier 2: subject slug — catches the same object from a new angle
@@ -545,43 +697,45 @@ async function doScan(){
       slugHit.hash = hash;         // refresh the fragile tier with the new framing
       await saveLog();
       sfxConfirm();
-      setStatus('RECORD RETRIEVED');
+      setStatus('Record already on file.');
       showEntry(slugHit, true);
       return;
     }
 
-    const entry = { ...rec, hash, ts: Date.now() };
+    const entry = { ...rec, hash, thumb: makeThumb(), ts: Date.now() };
     entries.push(entry);
     await saveLog();
     renderCount();
     sfxConfirm();
-    setStatus('RECORD COMMITTED');
+    setStatus('Scan complete.');
     showEntry(entry, false);
   } catch (err) {
     sfxFail();
     const msg = String(err.message || err);
-    if (msg.includes('passcode'))       setStatus('ACCESS CODE REJECTED');
-    else if (msg.includes('rate'))      setStatus('SCAN RATE EXCEEDED');
-    else if (msg.includes('no feed'))   setStatus('OPTICAL FEED LOST');
-    else                                setStatus('UPLINK FAILURE');
+    if (msg.includes('passcode'))       setStatus('Access code rejected.');
+    else if (msg.includes('rate'))      setStatus('Scan rate exceeded.');
+    else if (msg.includes('no feed'))   setStatus('Optical feed lost.');
+    else                                setStatus('Uplink failure.');
   } finally {
-    $('spinner').classList.replace('spin-fast', 'spin');
+    $('spinner').classList.remove('on');
     busy = false;
-    setTimeout(() => { if (!busy) setStatus('STANDBY'); }, 3000);
+    setTimeout(() => { if (!busy) setStatus(''); }, 3000);
   }
 }
 
 /* ═══ hold-to-scan ═══ */
 let holdStart = 0, holdRAF = 0, sweep = null, holding = false;
+const reticle = $('reticle');
 
 function holdBegin(ev){
   if (busy || holding) return;
-  if (ev.target.closest('#panel, #archive, #boot, button')) return;
+  if (ev.target.closest('#data, #archive, #boot, button')) return;
   holding = true;
-  hidePanel();
+  hideData();
+  reticle.classList.add('holding');
   holdStart = performance.now();
   sweep = toneSweep();
-  setStatus('ACQUIRING', { pulse: true });
+  setStatus('Acquiring…', { pulse: true });
   hintEl.textContent = 'HOLD STEADY';
   const step = () => {
     if (!holding) return;
@@ -591,8 +745,8 @@ function holdBegin(ev){
       holding = false;
       drawArc(1);
       if (sweep) { sweep.stop(); sweep = null; }
-      hintEl.textContent = 'HOLD ANYWHERE TO SCAN';
-      doScan().finally(() => drawArc(0));
+      hintEl.textContent = 'HOLD TO SCAN';
+      doScan().finally(() => { drawArc(0); reticle.classList.remove('holding'); });
     } else {
       holdRAF = requestAnimationFrame(step);
     }
@@ -604,10 +758,11 @@ function holdEnd(){
   holding = false;
   cancelAnimationFrame(holdRAF);
   drawArc(0);
+  reticle.classList.remove('holding');
   if (sweep) { sweep.stop(); sweep = null; }
-  setStatus('LOCK LOST');
-  hintEl.textContent = 'HOLD ANYWHERE TO SCAN';
-  setTimeout(() => { if (!busy && !holding) setStatus('STANDBY'); }, 1400);
+  setStatus('Scan aborted.');
+  hintEl.textContent = 'HOLD TO SCAN';
+  setTimeout(() => { if (!busy && !holding) setStatus(''); }, 1400);
 }
 window.addEventListener('pointerdown', holdBegin);
 window.addEventListener('pointerup', holdEnd);
@@ -627,7 +782,8 @@ $('bootBtn').addEventListener('click', async () => {
     video.srcObject = stream;
     await video.play().catch(() => {});
     $('boot').style.display = 'none';
-    setStatus('STANDBY');
+    setStatus('Survey visor engaged.');
+    setTimeout(() => { if (!busy && !holding) setStatus(''); }, 2500);
   } catch (e) {
     err.textContent = 'FEED ACCESS DENIED — ' +
       (location.protocol === 'https:' || location.hostname === 'localhost'
