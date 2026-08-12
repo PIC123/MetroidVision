@@ -66,6 +66,13 @@ scan endpoint or the camera.
   stable per object.
 - **Recurring lore.** The last six designations are fed back with each scan so proper
   nouns recur and the world coheres.
+- **The chronicle.** Every scan distills one new canon fact into a growing world
+  history, and the visor issues *directives* — survey objectives like "seek a sealed
+  terminal the Wardens left running". Scanning something that satisfies the directive
+  fulfills it and issues the next one, so what you choose to scan steers which history
+  gets uncovered. Canon facts and the active directive are fed back with every scan
+  (server-side, size-capped) so the story stays consistent. Browse it under
+  RECOVERED HISTORY at the top of the archive.
 - **Palette discipline.** Cyan is instrumentation, amber is targets and data, red is
   critical priority only.
 - **Archive.** Entries persist in `localStorage` (capped at 200). Tap ARCHIVE in the
@@ -83,6 +90,9 @@ scan endpoint or the camera.
 ## Roadmap
 
 - Anchor entries to *where* they were found, not just what they are.
+- Server-side archive + chronicle sync (Vercel KV / Upstash) keyed by a device ID or
+  claim code, so the story follows you across devices — and shared expedition worlds
+  where several scanners contribute to one chronicle.
 - WebXR passthrough build for headsets (Quest browser first).
 - Widen the fed-back context (categories, not just designations) if entries drift
   samey after ~15 scans.

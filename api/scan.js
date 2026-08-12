@@ -12,11 +12,30 @@ RULES
 - Invent proper nouns sparingly. Reuse ones already in the log where they fit.
 - Entry body: 55-100 words.
 
-Return ONLY raw JSON, no markdown fences, no preamble:
-{"subject":"kebab-case-canonical-id","designation":"SHORT ALL CAPS NAME","category":"ARCHIVE|BIOFORM|MECHANISM|RELIC|ANOMALY","priority":"CRITICAL|STANDARD","threat":"NONE|LOW|MODERATE|SEVERE","entry":"..."}`;
+THE CHRONICLE
+You are also reconstructing the buried history of this world, one fragment at a time.
+Each subject arrives with the CHRONICLE CANON (established history — never contradict it)
+and the ACTIVE DIRECTIVE (the survey's current objective).
+- Where it fits naturally, let the entry echo or extend the canon. Do not force it.
+- "fact": distill ONE new declarative sentence of world-history from your entry
+  (max 120 chars). It becomes canon for every future scan.
+- "directive_complete": true only if this subject genuinely satisfies the active directive.
+- "new_directive": when the directive is complete, or none is active, issue the next
+  survey objective — one short imperative pointing at a KIND of thing to seek next
+  (max 100 chars), findable among ordinary surroundings. Otherwise return "".
 
-function buildContext(known, hint) {
+Return ONLY raw JSON, no markdown fences, no preamble:
+{"subject":"kebab-case-canonical-id","designation":"SHORT ALL CAPS NAME","category":"ARCHIVE|BIOFORM|MECHANISM|RELIC|ANOMALY","priority":"CRITICAL|STANDARD","threat":"NONE|LOW|MODERATE|SEVERE","entry":"...","fact":"...","directive_complete":false,"new_directive":"..."}`;
+
+function buildContext(known, hint, chronicle) {
   const lines = ['ALREADY IN LOG: ' + (known.join(', ') || 'none')];
+  const c = chronicle || {};
+  const facts = Array.isArray(c.facts)
+    ? c.facts.filter(f => typeof f === 'string').slice(-12).map(f => f.slice(0, 160))
+    : [];
+  if (facts.length) lines.push('CHRONICLE CANON:\n- ' + facts.join('\n- '));
+  const dir = typeof c.directive === 'string' ? c.directive.slice(0, 160) : '';
+  lines.push('ACTIVE DIRECTIVE: ' + (dir || 'none — issue one via new_directive'));
   const tag = typeof hint === 'string' ? hint.replace(/[^\w\s-]/g, '').trim().slice(0, 40) : '';
   if (tag) lines.push('COARSE PRE-CLASSIFIER TAG (unreliable, never mention a classifier): ' + tag);
   return lines.join('\n');
@@ -30,7 +49,7 @@ export default async function handler(req, res) {
     return res.status(401).json({ error: 'bad passcode' });
   }
 
-  const { image, known = [], hint, verify } = req.body || {};
+  const { image, known = [], hint, verify, chronicle } = req.body || {};
 
   // passcode-only check for the boot gate — no upstream call, effectively free
   if (verify === true) return res.status(200).json({ ok: true });
@@ -59,7 +78,7 @@ export default async function handler(req, res) {
           role: 'user',
           content: [
             { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: image } },
-            { type: 'text', text: buildContext(known, hint) }
+            { type: 'text', text: buildContext(known, hint, chronicle) }
           ]
         }]
       })
@@ -89,7 +108,10 @@ export default async function handler(req, res) {
       category:    ['ARCHIVE','BIOFORM','MECHANISM','RELIC','ANOMALY'].includes(rec.category) ? rec.category : 'RELIC',
       priority:    rec.priority === 'CRITICAL' ? 'CRITICAL' : 'STANDARD',
       threat:      ['NONE','LOW','MODERATE','SEVERE'].includes(rec.threat) ? rec.threat : 'NONE',
-      entry:       String(rec.entry || '').slice(0, 1200)
+      entry:       String(rec.entry || '').slice(0, 1200),
+      fact:        String(rec.fact || '').slice(0, 160),
+      directive_complete: rec.directive_complete === true,
+      new_directive: String(rec.new_directive || '').slice(0, 120)
     });
   } catch (err) {
     console.error(err);
