@@ -36,6 +36,25 @@ that proxies the Anthropic API so the key never touches the client.
 | `ANTHROPIC_API_KEY` | yes | server-side only |
 | `VISOR_PASSCODE` | yes | access gate for the public URL; entered on the boot screen, verified server-side before the visor engages |
 | `VISOR_MODEL` | no | defaults to `claude-sonnet-5` |
+| `SUPABASE_URL` | for shared worlds | your Supabase project URL (`https://xxx.supabase.co`) |
+| `SUPABASE_SERVICE_ROLE_KEY` | for shared worlds | service role key — server-side only, bypasses RLS |
+
+### Shared expeditions (optional)
+
+Solo mode works with no database. To enable shared worlds:
+
+1. In your Supabase project, run `supabase/setup.sql` in the SQL editor
+   (four tables — expeditions, records, facts, journal — RLS on, no policies,
+   so only the serverless function's service role key can touch them).
+2. Set `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` in Vercel and redeploy.
+3. On the boot screen, enter any expedition code (3+ chars, e.g. `basement-crew`).
+   Everyone who enters the same code scans into the same world: shared archive,
+   shared canon, shared directives, and a journal written as "we".
+
+In an expedition, the server is the source of truth: it reads canon/directive
+from the database for every scan, dedupes by subject across all members
+(same object scanned by two people returns the same record), and advances the
+story atomically. Leave the code blank to stay solo (local-only, "I" voice).
 
 ## Run
 
@@ -94,11 +113,10 @@ scan endpoint or the camera.
 ## Roadmap
 
 - Anchor entries to *where* they were found, not just what they are.
-- Server-side archive + chronicle sync (Vercel KV / Upstash) keyed by a device ID or
-  claim code, so the story follows you across devices — and shared expedition worlds
-  where several scanners contribute to one chronicle and journal.
 - Choose-your-own-adventure beats: journal passages that occasionally end in a
-  decision, biasing future directives (solo first; group voting once KV exists).
+  decision, biasing future directives — with group voting in expeditions.
+- Live presence in expeditions (Supabase Realtime): see teammates' finds appear
+  without reopening the archive.
 - WebXR passthrough build for headsets (Quest browser first).
 - Widen the fed-back context (categories, not just designations) if entries drift
   samey after ~15 scans.

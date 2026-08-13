@@ -376,7 +376,7 @@
   }
   #boot h1 { font-size: 13px; letter-spacing: 0.4em; font-weight: normal; color: var(--chrome-hi); }
   #boot p  { font-size: 9px; letter-spacing: 0.25em; color: var(--chrome-dim); line-height: 2; }
-  #passInput {
+  .boot-in {
     background: rgba(127, 227, 224, 0.05);
     border: 1px solid var(--chrome-dim);
     color: var(--chrome-hi);
@@ -384,11 +384,12 @@
     font-size: 14px; letter-spacing: 0.3em;
     text-align: center;
     padding: 12px 16px;
-    width: min(260px, 80vw);
+    width: min(280px, 82vw);
     outline: none;
   }
-  #passInput::placeholder { color: var(--chrome-dim); font-size: 10px; letter-spacing: 0.3em; }
-  #passInput:focus { border-color: var(--chrome); }
+  .boot-in::placeholder { color: var(--chrome-dim); font-size: 9px; letter-spacing: 0.24em; }
+  .boot-in:focus { border-color: var(--chrome); }
+  #expInput { font-size: 12px; letter-spacing: 0.2em; }
   #bootBtn {
     background: none;
     border: 1px solid var(--chrome);
@@ -513,7 +514,8 @@
 <section id="boot">
   <h1>FIELD SURVEY VISOR</h1>
   <p>OPTICAL SUBSYSTEM OFFLINE<br>AUTHORIZATION REQUIRED FOR FEED ACCESS</p>
-  <input id="passInput" type="password" placeholder="ACCESS CODE" autocomplete="off" autocapitalize="off" spellcheck="false">
+  <input id="passInput" class="boot-in" type="password" placeholder="ACCESS CODE" autocomplete="off" autocapitalize="off" spellcheck="false">
+  <input id="expInput" class="boot-in" type="text" placeholder="EXPEDITION CODE — OPTIONAL, JOINS A SHARED WORLD" autocomplete="off" autocapitalize="off" spellcheck="false">
   <button id="bootBtn">ENGAGE VISOR</button>
   <div id="bootErr"></div>
 </section>
@@ -523,7 +525,6 @@
 
 /* ═══ constants ═══ */
 const HOLD_MS = 2200;          // the dwell IS the mechanic — do not shorten
-const KEY = 'visor:log';
 const HASH_TOLERANCE = 6;      // hamming distance for the immediate re-scan tier
 const CAPTURE_PX = 768;
 const THUMB_PX = 160;
@@ -533,6 +534,14 @@ const video = $('feed'), grab = $('grab');
 
 let entries = [];
 let busy = false;
+
+/* ═══ expedition (shared world) — storage is namespaced per world ═══ */
+let expCode = localStorage.getItem('visor:expedition') || '';
+let remoteCount = 0;
+const ns = base => expCode ? base + ':' + expCode : base;
+const KEY  = () => ns('visor:log');
+const CKEY = () => ns('visor:chronicle');
+const JKEY = () => ns('visor:journal');
 
 /* ═══ storage shim — artifact runtime OR real site ═══ */
 const store = {
@@ -547,17 +556,16 @@ const store = {
 };
 
 async function loadLog(){
-  try { const v = await store.get(KEY); if (v) entries = JSON.parse(v); }
+  try { const v = await store.get(KEY()); if (v) entries = JSON.parse(v); }
   catch(e){ entries = []; }
   renderCount();
 }
 
 /* ═══ the chronicle — one connected story, steered by what you scan ═══ */
-const CKEY = 'visor:chronicle';
 let chronicle = { facts: [], directive: '', fulfilled: 0 };
 async function loadChronicle(){
   try {
-    const v = await store.get(CKEY);
+    const v = await store.get(CKEY());
     if (v) {
       const c = JSON.parse(v);
       chronicle = {
@@ -570,7 +578,7 @@ async function loadChronicle(){
   renderDirective();
 }
 async function saveChronicle(){
-  try { await store.set(CKEY, JSON.stringify(chronicle)); } catch(e){}
+  try { await store.set(CKEY(), JSON.stringify(chronicle)); } catch(e){}
 }
 function renderDirective(){
   $('directive').textContent = chronicle.directive
@@ -578,15 +586,14 @@ function renderDirective(){
     : '';
 }
 /* ═══ the journal — the written story of the expedition ═══ */
-const JKEY = 'visor:journal';
 const JOURNAL_EVERY = 3;      // one passage per this many new records
 let journal = [], journalBusy = false;
 async function loadJournal(){
-  try { const v = await store.get(JKEY); if (v) journal = JSON.parse(v); }
+  try { const v = await store.get(JKEY()); if (v) journal = JSON.parse(v); }
   catch(e){ journal = []; }
 }
 async function saveJournal(){
-  try { await store.set(JKEY, JSON.stringify(journal.slice(-60))); } catch(e){}
+  try { await store.set(JKEY(), JSON.stringify(journal.slice(-60))); } catch(e){}
 }
 async function generateJournal(force){
   if (journalBusy) return;
@@ -600,6 +607,7 @@ async function generateJournal(force){
       headers: { 'Content-Type': 'application/json', 'x-visor-key': passcode() },
       body: JSON.stringify({
         journal: true,
+        code: expCode || undefined,
         recent,
         facts: chronicle.facts.slice(-12),
         directive: chronicle.directive,
@@ -639,12 +647,12 @@ function absorbChronicle(rec){
   return dirDone;
 }
 async function saveLog(){
-  try { await store.set(KEY, JSON.stringify(entries.slice(-200))); }
+  try { await store.set(KEY(), JSON.stringify(entries.slice(-200))); }
   catch(e){
     // quota pressure: drop thumbnails from the oldest half and retry once
     try {
       entries.slice(0, Math.floor(entries.length / 2)).forEach(x => delete x.thumb);
-      await store.set(KEY, JSON.stringify(entries.slice(-200)));
+      await store.set(KEY(), JSON.stringify(entries.slice(-200)));
     } catch(e2){}
   }
 }
@@ -664,7 +672,7 @@ async function verifyPasscode(code){
 }
 
 /* ═══ API link ═══ */
-async function analyse(b64, hint){
+async function analyse(b64, hint, thumb){
   const res = await fetch('/api/scan', {
     method: 'POST',
     headers: {
@@ -675,7 +683,9 @@ async function analyse(b64, hint){
       image: b64,
       known: entries.slice(-6).map(e => e.designation),
       hint: hint || undefined,
-      chronicle: { facts: chronicle.facts.slice(-12), directive: chronicle.directive }
+      chronicle: { facts: chronicle.facts.slice(-12), directive: chronicle.directive },
+      code: expCode || undefined,
+      thumb: expCode ? thumb : undefined   // shared archives need the snapshot
     })
   });
   if (res.status === 401) { clearPasscode(); throw new Error('passcode rejected'); }
@@ -824,8 +834,39 @@ $('dataClose').addEventListener('click', hideData);
 
 /* ═══ archive drawer ═══ */
 function renderCount(){
-  $('count').textContent = String(entries.length).padStart(3, '0');
-  $('countFill').style.width = Math.min(100, entries.length / 200 * 100) + '%';
+  const n = expCode ? Math.max(remoteCount, entries.length) : entries.length;
+  $('count').textContent = String(n).padStart(3, '0');
+  $('countFill').style.width = Math.min(100, n / 200 * 100) + '%';
+}
+
+/* ═══ expedition sync ═══ */
+function applySnapshot(s){
+  entries = (s.records || []).map(r => ({
+    subject: r.subject, designation: r.designation, category: r.category,
+    priority: r.priority, threat: r.threat, entry: r.entry,
+    thumb: r.thumb || '', ts: r.ts || Date.now()
+  }));
+  chronicle = { facts: s.facts || [], directive: s.directive || '', fulfilled: s.fulfilled || 0 };
+  journal = (s.journal || []).map(j => ({ title: j.title, passage: j.passage, ts: j.ts || Date.now() }));
+  remoteCount = s.record_count || entries.length;
+  saveLog(); saveChronicle(); saveJournal();
+  renderCount(); renderDirective();
+}
+async function joinExpedition(mode){
+  const res = await fetch('/api/scan', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-visor-key': passcode() },
+    body: JSON.stringify({ expedition: mode, code: expCode })
+  });
+  if (!res.ok) throw new Error('expedition ' + res.status);
+  applySnapshot(await res.json());
+}
+async function syncExpedition(){
+  if (!expCode) return;
+  try {
+    await joinExpedition('sync');
+    if ($('archive').classList.contains('open')) renderArchiveView();
+  } catch(e){}
 }
 function renderArchive(){
   const list = $('archiveList');
@@ -920,6 +961,7 @@ $('meter').addEventListener('click', () => {
   hideData();
   renderArchiveView();
   $('archive').classList.add('open');
+  syncExpedition();   // shared mode: refresh with teammates' finds
 });
 $('archiveClose').addEventListener('click', () => $('archive').classList.remove('open'));
 
@@ -1078,7 +1120,40 @@ async function doScan(){
     }
 
     setStatus('Analyzing…', { pulse: true });
-    const rec = await analyse(b64, locked && locked.label);
+    const thumb = makeThumb();
+    const rec = await analyse(b64, locked && locked.label, thumb);
+
+    if (expCode) {
+      /* shared world: the server did dedupe + story; its answer is the truth */
+      remoteCount = rec.record_count || remoteCount;
+      if (rec.directive != null) chronicle.directive = rec.directive;
+      if (rec.fact && !rec.already_logged) {
+        chronicle.facts.push(rec.fact);
+        chronicle.facts = chronicle.facts.slice(-12);
+      }
+      saveChronicle(); renderDirective(); renderCount();
+      let e = entries.find(x => x.subject === rec.subject);
+      if (!e) {
+        e = {
+          subject: rec.subject, designation: rec.designation, category: rec.category,
+          priority: rec.priority, threat: rec.threat, entry: rec.entry,
+          hash, thumb: rec.thumb || thumb, ts: Date.now()
+        };
+        entries.push(e);
+        await saveLog();
+      } else {
+        e.hash = hash;
+      }
+      const dirDone = rec.dir_done === true;
+      sfxConfirm();
+      setStatus(rec.already_logged ? 'Record already on file.'
+        : dirDone ? 'Directive fulfilled.' : 'Scan complete.');
+      showEntry(e, rec.already_logged, false, dirDone);
+      if (!rec.already_logged && rec.record_count && rec.record_count % JOURNAL_EVERY === 0) {
+        generateJournal(true);
+      }
+      return;
+    }
 
     // tier 2: subject slug — catches the same object from a new angle
     const slugHit = entries.find(e => e.subject === rec.subject);
@@ -1094,7 +1169,7 @@ async function doScan(){
     const entry = {
       subject: rec.subject, designation: rec.designation, category: rec.category,
       priority: rec.priority, threat: rec.threat, entry: rec.entry,
-      hash, thumb: makeThumb(), ts: Date.now()
+      hash, thumb, ts: Date.now()
     };
     entries.push(entry);
     await saveLog();
@@ -1182,8 +1257,9 @@ window.addEventListener('contextmenu', e => e.preventDefault());
 
 /* ═══ boot ═══ */
 let visorStarted = false;
-const bootBtn = $('bootBtn'), passInput = $('passInput');
+const bootBtn = $('bootBtn'), passInput = $('passInput'), expInput = $('expInput');
 passInput.value = passcode();
+expInput.value = expCode;
 
 bootBtn.addEventListener('click', async () => {
   audioInit();
@@ -1206,7 +1282,28 @@ bootBtn.addEventListener('click', async () => {
   }
   localStorage.setItem('visor:key', code);
 
-  // 2. optical feed
+  // 2. expedition (optional): join the shared world before the feed engages
+  const newExp = (expInput.value || '').trim().toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 24);
+  if (newExp && newExp.length < 3) return fail('EXPEDITION CODE TOO SHORT (MIN 3)');
+  const expChanged = newExp !== expCode;
+  expCode = newExp;
+  localStorage.setItem('visor:expedition', expCode);
+  if (expCode) {
+    bootBtn.disabled = true;
+    try {
+      await joinExpedition('join');
+    } catch (e) {
+      return fail('EXPEDITION LINK OFFLINE — CLEAR CODE OR RETRY');
+    } finally {
+      bootBtn.disabled = false;
+    }
+  } else if (expChanged) {
+    // dropped back to solo: reload local state from the solo namespace
+    entries = []; chronicle = { facts: [], directive: '', fulfilled: 0 }; journal = []; remoteCount = 0;
+    await loadLog(); await loadChronicle(); await loadJournal();
+  }
+
+  // 3. optical feed
   try {
     if (!visorStarted) {
       const stream = await navigator.mediaDevices.getUserMedia({
@@ -1220,7 +1317,7 @@ bootBtn.addEventListener('click', async () => {
       requestAnimationFrame(detectTick);
     }
     $('boot').style.display = 'none';
-    setStatus('Survey visor engaged.');
+    setStatus(expCode ? 'Expedition ' + expCode.toUpperCase() + ' joined.' : 'Survey visor engaged.');
     setTimeout(() => { if (!busy && !holding) setStatus(''); }, 2500);
   } catch (e) {
     fail('FEED ACCESS DENIED — ' +
@@ -1230,6 +1327,7 @@ bootBtn.addEventListener('click', async () => {
   }
 });
 passInput.addEventListener('keydown', e => { if (e.key === 'Enter') bootBtn.click(); });
+expInput.addEventListener('keydown', e => { if (e.key === 'Enter') bootBtn.click(); });
 
 loadLog();
 loadChronicle();
