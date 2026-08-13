@@ -41,6 +41,74 @@ function buildContext(known, hint, chronicle) {
   return lines.join('\n');
 }
 
+const JOURNAL_SYSTEM = `You are the private expedition journal of a field surveyor, alone on an unfamiliar world, written at the end of a stretch of work.
+
+Write the NEXT passage of this continuing journal.
+
+RULES
+- First person, past tense. 90-150 words.
+- Voice: measured field-scientist prose, wonder eroding into unease. Human, not machine.
+- Ground the passage in the RECENT SUBJECTS and the CANON. Never contradict canon.
+- Continue naturally from the PREVIOUS PASSAGE when one is given — same journey, later hour.
+- Never mention scanning, cameras, images, or apps. The surveyor examined things, walked, wondered.
+- End angled toward the ACTIVE DIRECTIVE: what pulls the surveyor onward.
+
+Return ONLY raw JSON, no markdown fences, no preamble:
+{"title":"SHORT EVOCATIVE TITLE, ALL CAPS","passage":"..."}`;
+
+async function handleJournal(req, res) {
+  const b = req.body || {};
+  const cleanStr = (v, n) => typeof v === 'string' ? v.slice(0, n) : '';
+  const cleanArr = (v, count, len) => Array.isArray(v)
+    ? v.filter(x => typeof x === 'string').slice(-count).map(x => x.slice(0, len))
+    : [];
+  const recent = cleanArr(b.recent, 6, 220);
+  const facts = cleanArr(b.facts, 12, 160);
+  const directive = cleanStr(b.directive, 160);
+  const prev = cleanStr(b.prev, 500);
+  if (!recent.length) return res.status(400).json({ error: 'nothing to chronicle' });
+
+  const userText = [
+    prev ? 'PREVIOUS PASSAGE:\n' + prev : '',
+    facts.length ? 'CANON:\n- ' + facts.join('\n- ') : '',
+    'RECENT SUBJECTS:\n- ' + recent.join('\n- '),
+    'ACTIVE DIRECTIVE: ' + (directive || 'none yet — the surveyor is still orienting')
+  ].filter(Boolean).join('\n\n');
+
+  try {
+    const r = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-api-key': process.env.ANTHROPIC_API_KEY,
+        'anthropic-version': '2023-06-01'
+      },
+      body: JSON.stringify({
+        model: MODEL,
+        max_tokens: 500,
+        system: JOURNAL_SYSTEM,
+        messages: [{ role: 'user', content: userText }]
+      })
+    });
+    if (!r.ok) {
+      console.error('anthropic journal error', r.status, (await r.text()).slice(0, 300));
+      return res.status(502).json({ error: 'upstream ' + r.status });
+    }
+    const data = await r.json();
+    const txt = data.content.filter(x => x.type === 'text').map(x => x.text).join('\n');
+    let rec;
+    try { rec = JSON.parse(txt.replace(/```json|```/g, '').trim()); }
+    catch { return res.status(502).json({ error: 'malformed passage' }); }
+    return res.status(200).json({
+      title: String(rec.title || 'FIELD LOG').slice(0, 60),
+      passage: String(rec.passage || '').slice(0, 1500)
+    });
+  } catch (err) {
+    console.error(err);
+    return res.status(500).json({ error: 'journal failed' });
+  }
+}
+
 export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).json({ error: 'POST only' });
 
@@ -53,6 +121,9 @@ export default async function handler(req, res) {
 
   // passcode-only check for the boot gate — no upstream call, effectively free
   if (verify === true) return res.status(200).json({ ok: true });
+
+  // journal mode: text-only, weaves recent records into the running narrative
+  if (req.body && req.body.journal === true) return handleJournal(req, res);
 
   if (!image || typeof image !== 'string') {
     return res.status(400).json({ error: 'no image' });

@@ -317,7 +317,7 @@
   }
   #archive.open { display: flex; }
   #archive header {
-    display: flex; justify-content: space-between; align-items: baseline;
+    display: flex; justify-content: space-between; align-items: baseline; gap: 10px;
     font-size: 11px; letter-spacing: 0.24em;
     color: var(--chrome-hi);
     border-bottom: 1px solid var(--chrome-dim);
@@ -327,6 +327,23 @@
     background: none; border: 1px solid var(--chrome-dim);
     color: var(--chrome); font: inherit; font-size: 10px;
     letter-spacing: 0.15em; padding: 4px 9px; cursor: pointer;
+  }
+  .arc-tabs { display: flex; gap: 6px; }
+  .arc-tabs button { opacity: 0.55; }
+  .arc-tabs button.on { opacity: 1; border-color: var(--chrome); }
+
+  /* journal passages */
+  .j-e { padding: 14px 4px 16px; border-bottom: 1px solid var(--chrome-faint); }
+  .j-meta { font-size: 9px; letter-spacing: 0.22em; color: var(--chrome-dim); margin-bottom: 6px; }
+  .j-title {
+    font-size: 13px; letter-spacing: 0.16em;
+    color: var(--data); text-shadow: 0 0 6px var(--data-dim);
+    margin-bottom: 8px;
+  }
+  .j-text {
+    font-size: 12px; line-height: 1.85; letter-spacing: 0.03em;
+    color: rgba(255, 138, 43, 0.88);
+    white-space: pre-wrap;
   }
   #archiveList { overflow-y: auto; touch-action: pan-y; flex: 1; }
   .arc-row {
@@ -483,6 +500,10 @@
 <section id="archive">
   <header>
     <span>FIELD ARCHIVE</span>
+    <span class="arc-tabs">
+      <button id="tabRecords" class="on">RECORDS</button>
+      <button id="tabJournal">JOURNAL</button>
+    </span>
     <button id="archiveClose">RESUME FEED</button>
   </header>
   <div id="archiveList"></div>
@@ -556,6 +577,49 @@ function renderDirective(){
     ? 'DIRECTIVE // ' + chronicle.directive.toUpperCase()
     : '';
 }
+/* ═══ the journal — the written story of the expedition ═══ */
+const JKEY = 'visor:journal';
+const JOURNAL_EVERY = 3;      // one passage per this many new records
+let journal = [], journalBusy = false;
+async function loadJournal(){
+  try { const v = await store.get(JKEY); if (v) journal = JSON.parse(v); }
+  catch(e){ journal = []; }
+}
+async function saveJournal(){
+  try { await store.set(JKEY, JSON.stringify(journal.slice(-60))); } catch(e){}
+}
+async function generateJournal(force){
+  if (journalBusy) return;
+  if (!force && (entries.length < JOURNAL_EVERY || entries.length % JOURNAL_EVERY !== 0)) return;
+  journalBusy = true;
+  try {
+    const recent = entries.slice(-JOURNAL_EVERY).map(e =>
+      `${e.designation} [${e.category}, threat ${e.threat}] — ${(e.entry || '').slice(0, 140)}`);
+    const res = await fetch('/api/scan', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-visor-key': passcode() },
+      body: JSON.stringify({
+        journal: true,
+        recent,
+        facts: chronicle.facts.slice(-12),
+        directive: chronicle.directive,
+        prev: journal.length ? journal[journal.length - 1].passage.slice(0, 500) : ''
+      })
+    });
+    if (!res.ok) return;
+    const j = await res.json();
+    if (j.passage) {
+      journal.push({ ts: Date.now(), title: j.title, passage: j.passage });
+      await saveJournal();
+      if (!busy && !holding) {
+        setStatus('Journal updated.');
+        setTimeout(() => { if (!busy && !holding) setStatus(''); }, 2200);
+      }
+    }
+  } catch(e){}
+  finally { journalBusy = false; }
+}
+
 function absorbChronicle(rec){
   let dirDone = false;
   if (rec.fact) {
@@ -817,9 +881,44 @@ function renderArchive(){
     list.appendChild(row);
   });
 }
+function renderJournal(){
+  const list = $('archiveList');
+  list.innerHTML = '';
+  if (!journal.length) {
+    list.innerHTML = '<div class="arc-empty">NO PASSAGES YET — SURVEY MORE OF THE WORLD</div>';
+    return;
+  }
+  journal.forEach((j, i) => {
+    const e = document.createElement('div');
+    e.className = 'j-e';
+    const m = document.createElement('div');
+    m.className = 'j-meta';
+    m.textContent = 'LOG ' + String(i + 1).padStart(3, '0') + ' // ' +
+      new Date(j.ts).toISOString().slice(0, 10);
+    const t = document.createElement('div');
+    t.className = 'j-title';
+    t.textContent = j.title || 'FIELD LOG';
+    const p = document.createElement('div');
+    p.className = 'j-text';
+    p.textContent = j.passage;
+    e.append(m, t, p);
+    list.appendChild(e);
+  });
+  list.scrollTop = list.scrollHeight;   // newest passage in view
+}
+
+let archiveTab = 'records';
+function renderArchiveView(){
+  $('tabRecords').classList.toggle('on', archiveTab === 'records');
+  $('tabJournal').classList.toggle('on', archiveTab === 'journal');
+  if (archiveTab === 'records') renderArchive();
+  else renderJournal();
+}
+$('tabRecords').addEventListener('click', () => { archiveTab = 'records'; renderArchiveView(); });
+$('tabJournal').addEventListener('click', () => { archiveTab = 'journal'; renderArchiveView(); });
 $('meter').addEventListener('click', () => {
   hideData();
-  renderArchive();
+  renderArchiveView();
   $('archive').classList.add('open');
 });
 $('archiveClose').addEventListener('click', () => $('archive').classList.remove('open'));
@@ -938,8 +1037,12 @@ function renderGlyphs(){
   }
 }
 
-// test/debug hook: lets an injected stand-in play the detector role
-window.visorDebug = { setDetector: d => { detector = d; } };
+// test/debug hook: lets an injected stand-in play the detector role,
+// and forces a journal passage without waiting for the record threshold
+window.visorDebug = {
+  setDetector: d => { detector = d; },
+  journalNow: () => generateJournal(true)
+};
 
 function detectTick(now){
   if (detector && video.videoWidth && !busy && now - lastDetect > 140) {
@@ -997,6 +1100,7 @@ async function doScan(){
     await saveLog();
     renderCount();
     const dirDone = absorbChronicle(rec);
+    generateJournal();   // fire-and-forget; writes a passage every few records
     sfxConfirm();
     setStatus(dirDone ? 'Directive fulfilled.' : 'Scan complete.');
     showEntry(entry, false, false, dirDone);
@@ -1129,6 +1233,7 @@ passInput.addEventListener('keydown', e => { if (e.key === 'Enter') bootBtn.clic
 
 loadLog();
 loadChronicle();
+loadJournal();
 </script>
 </body>
 </html>

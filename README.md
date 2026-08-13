@@ -73,6 +73,10 @@ scan endpoint or the camera.
   gets uncovered. Canon facts and the active directive are fed back with every scan
   (server-side, size-capped) so the story stays consistent. Browse it under
   RECOVERED HISTORY at the top of the archive.
+- **The journal.** Every third new record, a text-only call weaves the recent
+  subjects, the canon, and the previous passage into the next entry of a written
+  first-person expedition journal — the story of the survey as continuous prose.
+  Read it under the JOURNAL tab in the archive.
 - **Palette discipline.** Cyan is instrumentation, amber is targets and data, red is
   critical priority only.
 - **Archive.** Entries persist in `localStorage` (capped at 200). Tap ARCHIVE in the
@@ -92,7 +96,9 @@ scan endpoint or the camera.
 - Anchor entries to *where* they were found, not just what they are.
 - Server-side archive + chronicle sync (Vercel KV / Upstash) keyed by a device ID or
   claim code, so the story follows you across devices — and shared expedition worlds
-  where several scanners contribute to one chronicle.
+  where several scanners contribute to one chronicle and journal.
+- Choose-your-own-adventure beats: journal passages that occasionally end in a
+  decision, biasing future directives (solo first; group voting once KV exists).
 - WebXR passthrough build for headsets (Quest browser first).
 - Widen the fed-back context (categories, not just designations) if entries drift
   samey after ~15 scans.
